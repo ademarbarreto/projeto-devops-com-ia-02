@@ -14,6 +14,13 @@
       "source": "fabricioveronez/harness-publico",
       "sourceType": "github"
     },
+    "docker-practices": {
+      "commit": "5ef562e14e4550473f874a6a4beaedc1f2fca1ab",
+      "computedHash": "b5f7ef5398e2bbc6b981578502c7c21d2731257a8507431f1d19fd7200314310",
+      "skillPath": "plugins/devops/skills/docker-practices/SKILL.md",
+      "source": "fabricioveronez/harness-publico",
+      "sourceType": "github"
+    },
     "escrever-trd": {
       "commit": "38066eeb27d4e7bebd8435a2a300b112e598296d",
       "computedHash": "c34c9715931ff97126778cad87f87eaeb5c8787e8f3a3de2e08a8773918c1874",
