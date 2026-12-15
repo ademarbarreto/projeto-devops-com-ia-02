@@ -219,5 +219,3 @@ __marimo__/
 .postgres-data
 
 kubeconfig
-
-.claude
