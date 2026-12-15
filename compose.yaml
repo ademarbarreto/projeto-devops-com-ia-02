@@ -1,0 +1,36 @@
+services:
+  app:
+    build:
+      context: .
+      target: runtime
+    image: fabricioveronez/evento-encontros-tech:${TAG:-dev}
+    ports:
+      - "${APP_PORT:-8000}:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-encontros_tech}:${POSTGRES_PASSWORD:-encontros_tech}@db:5432/${POSTGRES_DB:-encontros_tech}
+      LOG_FORMAT: simple
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-encontros_tech}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-encontros_tech}
+      POSTGRES_DB: ${POSTGRES_DB:-encontros_tech}
+    volumes:
+      - db-data:/var/lib/postgresql
+    healthcheck:
+      # -h 127.0.0.1: via socket, o servidor temporário do init já responde "ready" com o TCP fechado
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  db-data:
