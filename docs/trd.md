@@ -8,6 +8,7 @@
 > **Contexto:** projeto **didático**, sem objetivo de produção — economia é restrição declarada.
 > **Escopo desta versão:** definição de arquitetura de deploy. Fora de escopo: provisionamento dos
 > recursos (feito via CLI `doctl`, fora desta especificação), IaC, CI/CD e coleta de métricas.
+> A **política** de nome e versão da imagem está em escopo (ADR 004); a pipeline que a aplica, não.
 
 ---
 
@@ -22,6 +23,8 @@
 | Ferramentas de build | Imagem de contêiner (Dockerfile ainda inexistente no repositório) |
 | Gerenciador de pacotes | `uv` (`pyproject.toml` + `uv.lock`) |
 | Registry de imagem | **Docker Hub**, imagem **pública**, sem `imagePullSecret` |
+| Imagem | `fabricioveronez/evento-encontros-tech` |
+| Versionamento da imagem | SemVer `X.Y.Z` a partir da tag git `vX.Y.Z`; sem tag no commit, a pipeline incrementa o **minor**, cria a tag e publica — [ADR 004](adrs/004-versionamento-semver-da-imagem.md). Tags publicadas: `X.Y.Z` e `latest` |
 
 Versões de plataforma: DOKS disponível em 1.34–1.37 e Postgres em 15–18 na DigitalOcean
 *(Verificado — `doctl kubernetes options versions` / `doctl databases options versions`,
@@ -79,6 +82,7 @@ flowchart TB
 | Faixas de pods e Services | **Atribuídas pela DigitalOcean no provisionamento**; a spec não fixa faixa nem tamanho. `--cluster-subnet`/`--service-subnet` são opcionais no `doctl`; o cluster entra na VPC via `--vpc-uuid` *(Verificado — `doctl kubernetes cluster create --help`, 2026-12-14)*. As faixas **não podem ser ampliadas depois** *(Verificado — docs DigitalOcean via Context7, 2026-12-14)* | Decidido |
 | Cluster | DOKS, **2 worker nodes**, control plane **sem HA** (economia) | 2+ nós Decidido; quantidade exata e "sem HA" Inferidos |
 | Aplicação | Deployment com **2 réplicas** distribuídas entre os nós; atualização por **rolling update** padrão | Inferido |
+| Imagem no manifesto | `fabricioveronez/evento-encontros-tech:X.Y.Z` — sempre a versão exata, **nunca `latest`** (ADR 004) | Inferido |
 | Exposição | Service `type: LoadBalancer`, HTTP pelo IP, sem Ingress/domínio/TLS — [ADR 001](adrs/001-exposicao-via-service-loadbalancer-http.md) | Decidido |
 | Banco | Postgres gerenciado, **nó único** (sem standby, por economia); acesso **somente pelo cluster** via endereço privado — [ADR 002](adrs/002-postgres-acessivel-apenas-pelo-cluster.md) | Decidido |
 | Schema | `create_all()` no startup de cada processo, sem Job de migration — [ADR 003](adrs/003-schema-criado-pela-aplicacao-no-startup.md) | Decidido |
@@ -131,6 +135,8 @@ src/
 | Endpoint de health para probes | Não existe; a rota `/` consulta o banco (liveness nela reiniciaria pods quando o banco cair) | Decidir entre criar `/health` na app ou usar probe TCP |
 | Conexões vs. limite do plano do banco | 2 réplicas × workers do gunicorn × até 15 conexões por processo (pool padrão do SQLAlchemy — a confirmar) | Definir plano do banco e número de workers |
 | `SECRET_KEY` fixa no código (`src/main.py`) | Credencial hardcoded | Ler de variável de ambiente (entregue por Secret) |
+| Repositório no Docker Hub inexistente | `fabricioveronez/evento-encontros-tech` não existe *(Verificado — 404 em `hub.docker.com/v2/repositories`, 2026-12-15)*; o primeiro push o cria com a visibilidade padrão da conta, e se for privada o pull anônimo falha (`ImagePullBackOff`) | Criar o repositório como **público** antes do primeiro push |
+| Gatilho da release | Não decidido (ADR 004); com incremento fixo de minor, release a cada push na `main` infla a versão | Escolher entre disparo manual e todo push na `main` |
 | Backup e retenção do banco | Não discutido; adota-se o padrão da DigitalOcean, retenção não verificada | Verificar a política padrão de backup do Managed Postgres |
 
 ---
@@ -199,3 +205,4 @@ Não há autenticação de usuários. A edição de um evento é autorizada pela
 | 001 | Exposição da aplicação via Service LoadBalancer, em HTTP, sem domínio | 2026-12-14 | aceito | [adrs/001-exposicao-via-service-loadbalancer-http.md](adrs/001-exposicao-via-service-loadbalancer-http.md) |
 | 002 | Postgres acessível apenas pelo cluster DOKS, pela rede privada da VPC | 2026-12-14 | aceito | [adrs/002-postgres-acessivel-apenas-pelo-cluster.md](adrs/002-postgres-acessivel-apenas-pelo-cluster.md) |
 | 003 | Schema criado pela aplicação ao subir (`create_all`), sem migration versionada | 2026-12-14 | aceito | [adrs/003-schema-criado-pela-aplicacao-no-startup.md](adrs/003-schema-criado-pela-aplicacao-no-startup.md) |
+| 004 | Versionamento SemVer da imagem por tag git, com incremento automático de minor | 2026-12-15 | aceito | [adrs/004-versionamento-semver-da-imagem.md](adrs/004-versionamento-semver-da-imagem.md) |
