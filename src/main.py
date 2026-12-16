@@ -22,7 +22,7 @@ event_model.Base.metadata.create_all(bind=engine)
 
 # Cria a aplicação Flask
 app = Flask(__name__, static_folder="static", template_folder="templates")
-app.config['SECRET_KEY'] = 'your-secret-key-here'  # TODO: Move to settings
+app.config['SECRET_KEY'] = settings.SECRET_KEY
 
 # Configurar logging para Flask
 app.logger.handlers = main_logger.handlers
