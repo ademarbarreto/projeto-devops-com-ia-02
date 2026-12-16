@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     DEBUG: bool = os.getenv("DEBUG", "False").lower() == "true"
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
+    # Chave de assinatura de sessão/flash do Flask; em produção vem de Secret
+    SECRET_KEY: str = os.getenv("SECRET_KEY", "dev-secret-key-change-me")
     
     # Logging
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO" if not os.getenv("DEBUG", "False").lower() == "true" else "DEBUG")

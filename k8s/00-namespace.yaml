@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: encontros-tech
+  labels:
+    app.kubernetes.io/part-of: encontros-tech
+    app.kubernetes.io/managed-by: kubectl

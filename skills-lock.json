@@ -27,6 +27,13 @@
       "skillPath": "plugins/spec-driven-development/skills/escrever-trd/SKILL.md",
       "source": "fabricioveronez/harness-publico",
       "sourceType": "github"
+    },
+    "kubernetes-practices": {
+      "commit": "5ef562e14e4550473f874a6a4beaedc1f2fca1ab",
+      "computedHash": "f31566d0c52815f8a3218b968231788529e1094b236631e44f1b962e22202491",
+      "skillPath": "plugins/devops/skills/kubernetes-practices/SKILL.md",
+      "source": "fabricioveronez/harness-publico",
+      "sourceType": "github"
     }
   },
   "version": 2
