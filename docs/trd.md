@@ -179,7 +179,7 @@ src/
 
 ### Estilo de código
 
-- **Linter:** não configurado
+- **Linter:** Ruff 0.17.7 (fixo no grupo dev e em `required-version`), com conjunto de regras explícito em `pyproject.toml`: Pyflakes (F), pycodestyle (E/W), pyupgrade (UP), flake8-bugbear (B), flake8-simplify (SIM) e isort (I). É o GATE-002 da pipeline (`docs/pipeline.md`)
 - **Formatter:** não configurado
 - **Convenções de nomenclatura:** snake_case para funções e módulos, PascalCase para classes (PEP 8)
 
