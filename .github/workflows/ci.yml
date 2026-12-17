@@ -1,0 +1,25 @@
+# Pipeline de Validação (docs/pipeline.md, seção 1): valida toda proposta de mudança para a main.
+# Nunca publica imagem, nunca cria tag, nunca implanta e nunca lê dado sensível.
+name: Validação
+
+on:
+  pull_request:
+    branches: [main]
+    # mudança só em documentação não dispara (seção 7, orçamento de execução)
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+permissions:
+  contents: read # SEC-001
+
+# a execução mais nova cancela a anterior (seção 7, concorrência)
+concurrency:
+  group: validacao-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # GATE-001 a GATE-004 e build descartado
+  validacao:
+    name: Validação
+    uses: ./.github/workflows/_validar-empacotar.yml

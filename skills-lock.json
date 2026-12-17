@@ -28,10 +28,24 @@
       "source": "fabricioveronez/harness-publico",
       "sourceType": "github"
     },
+    "especificar-pipeline": {
+      "commit": "5ef562e14e4550473f874a6a4beaedc1f2fca1ab",
+      "computedHash": "d9d05e08332f0f253f9de928b7445e88d6e79cf0742b818cd21f1a5af8f2f701",
+      "skillPath": "plugins/devops/skills/especificar-pipeline/SKILL.md",
+      "source": "fabricioveronez/harness-publico",
+      "sourceType": "github"
+    },
     "kubernetes-practices": {
       "commit": "5ef562e14e4550473f874a6a4beaedc1f2fca1ab",
       "computedHash": "f31566d0c52815f8a3218b968231788529e1094b236631e44f1b962e22202491",
       "skillPath": "plugins/devops/skills/kubernetes-practices/SKILL.md",
+      "source": "fabricioveronez/harness-publico",
+      "sourceType": "github"
+    },
+    "pipeline-github-actions": {
+      "commit": "5ef562e14e4550473f874a6a4beaedc1f2fca1ab",
+      "computedHash": "e13c33c0e0367e66c6a9d3d45421efaed63eb50c7fa0a9aa7abe9abaefafc876",
+      "skillPath": "plugins/devops/skills/pipeline-github-actions/SKILL.md",
       "source": "fabricioveronez/harness-publico",
       "sourceType": "github"
     }

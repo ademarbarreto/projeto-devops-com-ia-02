@@ -1,0 +1,72 @@
+# Estágios validar e empacotar, compartilhados pela Validação (ci.yml) e pela Entrega (cd.yml).
+# Spec: docs/pipeline.md, seções 2 e 3. Não lê dado sensível nem acessa o cluster.
+name: Validar e empacotar
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read # SEC-001
+
+jobs:
+  validar:
+    name: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15" # mesma versão do Dockerfile
+          enable-cache: true
+
+      - name: Instalar dependências (lock congelado)
+        run: uv sync --locked
+
+      # GATE-001: toda a suíte de testes passa
+      - name: Testes (pytest)
+        run: uv run pytest
+
+      # GATE-002: Ruff com versão fixa e regras explícitas no pyproject.toml
+      - name: Lint do código (Ruff)
+        run: uv run ruff check src --output-format github
+
+      # GATE-003: hadolint com a configuração da skill docker-practices
+      - name: Lint do Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+          failure-threshold: warning # o default da action (info) sobrescreveria o .hadolint.yaml
+
+      # GATE-004: esquema dos manifests em modo estrito contra o Kubernetes do cluster (1.37)
+      - name: Esquema dos manifests (kubeconform)
+        uses: docker://ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e # v0.8.0
+        with:
+          args: -strict -summary -kubernetes-version 1.37.2 k8s/
+
+  empacotar:
+    name: empacotar
+    needs: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Constrói e descarta: nada é publicado aqui. O cache alimenta o estágio publicar.
+      - name: Construir a imagem (sem publicar)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

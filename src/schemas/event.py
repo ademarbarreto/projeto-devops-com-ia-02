@@ -1,13 +1,14 @@
-from pydantic import BaseModel
-from typing import List, Optional
 import datetime
+
+from pydantic import BaseModel
+
 
 class EventBase(BaseModel):
     title: str
-    description: Optional[str] = None
+    description: str | None = None
     date: datetime.datetime
     location: str
-    technologies: List[str] = []
+    technologies: list[str] = []
 
 class EventCreate(EventBase):
     pass
