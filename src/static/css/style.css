@@ -19,6 +19,10 @@
   --secondary-purple: #6c5ce7;
   --secondary-green: #00b894;
   --secondary-orange: #fd79a8;
+
+  /* Fundo do cabeçalho e rodapé */
+  --header-green: #059669;
+  --header-green-dark: #065f46;
   
   /* Cores Neutras */
   --white: #ffffff;
@@ -91,7 +95,7 @@ body {
 
 /* Navbar Modernizada */
 .navbar-modern {
-  background: linear-gradient(135deg, var(--primary-blue) 0%, var(--primary-blue-dark) 100%);
+  background: linear-gradient(135deg, var(--header-green) 0%, var(--header-green-dark) 100%);
   box-shadow: var(--shadow-md);
   padding: var(--spacing-md) 0;
 }
