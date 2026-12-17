@@ -2,7 +2,7 @@
 spec_format_version: 2
 projeto: encontros-tech
 date_created: 2026-12-16
-last_updated: 2026-12-16
+last_updated: 2026-12-17
 ---
 
 # Especificação da pipeline — encontros-tech
@@ -25,10 +25,14 @@ no cluster DOKS (ambiente único, didático), sem passo manual. [usuário]
 
 | Pipeline | Eventos de disparo | O que entrega |
 |---|---|---|
-| Validação | Proposta de mudança para a branch principal [usuário] | Código, Dockerfile e manifests aprovados nos gates; imagem construída e descartada (nada é publicado) [usuário] |
-| Entrega | Mudança na branch principal (merge) [usuário] | Imagem `X.Y.Z` e `latest` no Docker Hub, tag git `vX.Y.Z` e a versão `X.Y.Z` rodando no cluster [usuário] |
+| CI | Proposta de mudança para a branch principal; mudança na branch principal (merge) [usuário] | Na proposta de mudança: código, Dockerfile e manifests aprovados nos gates; imagem construída e descartada (nada é publicado). Na branch principal: além disso, imagem `X.Y.Z` e `latest` no Docker Hub e tag git `vX.Y.Z` [usuário] |
+| CD | Conclusão **com sucesso** da CI na branch principal [usuário] | A versão `X.Y.Z` publicada pela CI rodando no cluster e verificada [usuário] |
 
-Mudança que toca **só** documentação (`docs/`, arquivos `*.md`) não dispara nenhuma das duas. [usuário]
+A publicação da imagem pertence à CI: a CI entrega o artefato versionado e a CD só implanta o que a
+CI publicou, sem construir nada. [usuário]
+
+Mudança que toca **só** documentação (`docs/`, arquivos `*.md`) não dispara a CI e, portanto, nem a
+CD. [usuário]
 
 ---
 
@@ -36,11 +40,14 @@ Mudança que toca **só** documentação (`docs/`, arquivos `*.md`) não dispara
 
 | Pipeline | Estágio | Entrega | Depende de | Roda em |
 |---|---|---|---|---|
-| Validação, Entrega | validar | GATE-001 a GATE-004 aprovados [usuário] | — | proposta de mudança; branch principal |
-| Validação, Entrega | empacotar | Imagem construída a partir do `Dockerfile`; em proposta de mudança, descartada sem publicar [usuário] | validar | proposta de mudança; branch principal |
-| Entrega | publicar | Versão calculada; imagem publicada como `X.Y.Z` e `latest`; **depois** disso, a tag git `vX.Y.Z` criada no commit [projeto] [usuário] | empacotar | só branch principal |
-| Entrega | implantar | Manifests de `k8s/` aplicados no cluster com a imagem `X.Y.Z` recém-publicada; rollout concluído e saudável [usuário] | publicar | só branch principal |
-| Entrega | verificar | REQ-001 a REQ-004 confirmados fora da plataforma de CI [usuário] | implantar | só branch principal |
+| CI | validar | GATE-001 a GATE-004 aprovados [usuário] | — | proposta de mudança; branch principal |
+| CI | empacotar | Imagem construída a partir do `Dockerfile`; em proposta de mudança, descartada sem publicar [usuário] | validar | proposta de mudança; branch principal |
+| CI | publicar | Versão calculada; imagem publicada como `X.Y.Z` e `latest`; **depois** disso, a tag git `vX.Y.Z` criada no commit [projeto] [usuário] | empacotar | só branch principal |
+| CD | implantar | Versão `X.Y.Z` lida da tag `vX.Y.Z` do commit que a CI publicou; manifests de `k8s/` **desse commit** aplicados no cluster com essa imagem; rollout concluído e saudável [usuário] | publicar (CI concluída com sucesso) | só branch principal |
+| CD | verificar | REQ-001 a REQ-004 confirmados fora da plataforma de CI [usuário] | implantar | só branch principal |
+
+A CD nunca roda se a CI da branch principal falhar ou for cancelada. Commit sem tag `vX.Y.Z` (a CI
+não publicou) faz a CD parar sem implantar. [usuário]
 
 **Regra de versão** (ADR 004) [projeto]:
 - Se o commit já tem a tag `vX.Y.Z`, usa essa versão.
@@ -62,12 +69,16 @@ nunca lê dado sensível. [usuário]
 
 ```mermaid
 flowchart LR
-  subgraph PR["Validação (proposta de mudança)"]
+  subgraph PR["CI (proposta de mudança)"]
     v1[validar] --> e1["empacotar<br/>(descarta)"]
   end
-  subgraph MAIN["Entrega (branch principal)"]
-    v2[validar] --> e2[empacotar] --> p["publicar<br/>imagem → tag git"] --> i[implantar] --> c[verificar]
+  subgraph CIM["CI (branch principal)"]
+    v2[validar] --> e2[empacotar] --> p["publicar<br/>imagem → tag git"]
   end
+  subgraph CD["CD (CI da branch principal com sucesso)"]
+    i[implantar] --> c[verificar]
+  end
+  p -- "versão X.Y.Z" --> i
 ```
 
 ---
@@ -136,9 +147,9 @@ Nenhum dado desta seção aparece em log, artefato ou imagem.
 
 | Dimensão | Restrição |
 |---|---|
-| Tempo máximo | Validação em até 10 min; publicar + implantar em até 15 min, com até 5 min de espera pelo rollout saudável [usuário] |
+| Tempo máximo | Validação (validar + empacotar) em até 10 min; publicar + implantar em até 15 min, com até 5 min de espera pelo rollout saudável [usuário] |
 | Orçamento de execução | Limitado: mudança que toca só documentação (`docs/`, `*.md`) não dispara nenhuma pipeline [usuário] |
-| Concorrência | A execução mais nova cancela a anterior, **em todos os eventos**, inclusive na branch principal e durante o deploy [usuário]. A ordem "imagem antes da tag" (seção 2) impede tag sem imagem. Um rollout cancelado continua no cluster, e só a verificação daquela execução se perde |
+| Concorrência | A execução mais nova cancela a anterior, **em todos os eventos e nas duas pipelines**, inclusive na branch principal e durante o deploy [usuário]. Uma CI cancelada não dispara a CD. A ordem "imagem antes da tag" (seção 2) impede tag sem imagem. Um rollout cancelado continua no cluster, e só a verificação daquela execução se perde |
 | Onde executa | Sem restrição: o Docker Hub e a API do cluster são públicos [usuário] |
 | Retenção de artefatos | Imagens publicadas ficam para sempre, sem limpeza automática. O resto segue o padrão da plataforma [usuário] |
 
@@ -148,10 +159,10 @@ Nenhum dado desta seção aparece em log, artefato ou imagem.
 
 | ID | Pipeline | Critério verificável | Como verificar |
 |---|---|---|---|
-| REQ-001 | Entrega | A imagem `fabricioveronez/evento-encontros-tech:X.Y.Z` existe no Docker Hub e permite pull anônimo [usuário] | Consultar o registry pela tag e baixar a imagem sem autenticação |
-| REQ-002 | Entrega | A tag `vX.Y.Z` existe no repositório remoto e aponta para o commit que gerou a imagem [usuário] | Listar as tags do remoto e comparar o commit |
-| REQ-003 | Entrega | O Deployment `encontros-tech` no namespace `encontros-tech` usa a imagem `X.Y.Z` e tem 2/2 réplicas prontas [usuário] | Consultar o Deployment no cluster |
-| REQ-004 | Entrega | O IP público do Load Balancer responde 200 em `/`, e `/metrics` expõe `app_info` com `version="X.Y.Z"` [usuário] [projeto] | Requisições HTTP ao IP público do Service |
+| REQ-001 | CD | A imagem `fabricioveronez/evento-encontros-tech:X.Y.Z` existe no Docker Hub e permite pull anônimo [usuário] | Consultar o registry pela tag e baixar a imagem sem autenticação |
+| REQ-002 | CD | A tag `vX.Y.Z` existe no repositório remoto e aponta para o commit que gerou a imagem [usuário] | Listar as tags do remoto e comparar o commit |
+| REQ-003 | CD | O Deployment `encontros-tech` no namespace `encontros-tech` usa a imagem `X.Y.Z` e tem 2/2 réplicas prontas [usuário] | Consultar o Deployment no cluster |
+| REQ-004 | CD | O IP público do Load Balancer responde 200 em `/`, e `/metrics` expõe `app_info` com `version="X.Y.Z"` [usuário] [projeto] | Requisições HTTP ao IP público do Service |
 
 ---
 
