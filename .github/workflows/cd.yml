@@ -1,24 +1,21 @@
-# Pipeline de Entrega (docs/pipeline.md, seção 1): a cada merge na main, valida, publica a imagem
-# X.Y.Z no Docker Hub, cria a tag git vX.Y.Z, implanta no DOKS e verifica a entrega.
-name: Entrega
+# Pipeline de CD (docs/pipeline.md, seção 1): quando a CI da main termina com sucesso, implanta no
+# DOKS a versão X.Y.Z que a CI publicou e verifica a entrega. Não constrói nem publica nada.
+name: CD
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
-    # mudança só em documentação não dispara (seção 7, orçamento de execução)
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
-  # retry de uma falha externa sem commit artificial; reimplanta a versão do commit
+  # retry de uma falha externa: reimplanta a versão do commit escolhido (precisa da tag vX.Y.Z)
   workflow_dispatch:
 
 permissions:
   contents: read # SEC-001
 
-# a execução mais nova cancela a anterior, inclusive na main e durante o deploy (seção 7).
-# A ordem "imagem antes da tag" no publicar impede tag sem imagem.
+# a execução mais nova cancela a anterior, inclusive durante o deploy (seção 7)
 concurrency:
-  group: entrega-${{ github.ref }}
+  group: cd-main
   cancel-in-progress: true
 
 env:
@@ -27,115 +24,55 @@ env:
   DEPLOYMENT: encontros-tech
 
 jobs:
-  # GATE-001 a GATE-004 + empacotar
-  validacao:
-    name: Validação
-    if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/_validar-empacotar.yml
-
-  publicar:
-    name: publicar
-    needs: validacao
-    if: github.ref == 'refs/heads/main'
+  # A versão vem da tag vX.Y.Z que a CI criou no commit; sem tag, a CI não publicou e a CD para.
+  versao:
+    name: versão publicada pela CI
+    # só CI de push na main concluída com sucesso (CI falha ou cancelada não implanta)
+    if: >-
+      github.ref == 'refs/heads/main' && (
+        github.event_name == 'workflow_dispatch' || (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main'
+        )
+      )
     runs-on: ubuntu-latest
-    timeout-minutes: 8
-    environment: registry # DATA-001 só é lido aqui, só na main
-    permissions:
-      contents: write # SEC-002: criar a tag de versão
+    timeout-minutes: 2
     outputs:
       versao: ${{ steps.versao.outputs.versao }}
+      commit: ${{ steps.versao.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # histórico e tags para a regra de versão
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      # Regra de versão (ADR 004):
-      # - commit com tag vX.Y.Z usa essa versão (e não republica se a imagem já existe);
-      # - senão, minor+1 e patch zerado sobre a última tag, pulando número já usado
-      #   no git ou no registry (execução cancelada pula um número, nunca republica).
-      - name: Calcular a versão
+      - name: Ler a versão da tag do commit
         id: versao
         run: |
           set -euo pipefail
-          semver() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true; }
-          existe_no_registry() { docker manifest inspect "${IMAGEM}:$1" >/dev/null 2>&1; }
-
-          tag_do_commit=$(git tag --points-at HEAD | semver)
-          if [ -n "$tag_do_commit" ]; then
-            versao=${tag_do_commit#v}
-            tag_nova=false
-            if existe_no_registry "$versao"; then publicar=false; else publicar=true; fi
-          else
-            ultima=$(git tag --list | semver)
-            if [ -z "$ultima" ]; then
-              versao=0.1.0
-            else
-              IFS=. read -r major minor _ <<< "${ultima#v}"
-              versao="${major}.$((minor + 1)).0"
-            fi
-            while git rev-parse -q --verify "refs/tags/v${versao}" >/dev/null || existe_no_registry "$versao"; do
-              echo "::warning::versão ${versao} já usada; pulando para a próxima"
-              IFS=. read -r major minor _ <<< "$versao"
-              versao="${major}.$((minor + 1)).0"
-            done
-            tag_nova=true
-            publicar=true
+          commit=$(git rev-parse HEAD)
+          tag=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+          if [ -z "$tag" ]; then
+            echo "::error::o commit ${commit} não tem tag vX.Y.Z: a CI não publicou versão para ele"
+            exit 1
           fi
-          {
-            echo "versao=${versao}"
-            echo "tag_nova=${tag_nova}"
-            echo "publicar=${publicar}"
-          } >> "$GITHUB_OUTPUT"
-          echo "Versão: ${versao} (tag nova: ${tag_nova}, publicar imagem: ${publicar})" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-        if: steps.versao.outputs.publicar == 'true'
-
-      # SEC-003 / DATA-001: usuário e senha da conta Docker Hub (risco aceito na spec)
-      - name: Login no Docker Hub
-        if: steps.versao.outputs.publicar == 'true'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_PASSWORD }}
-
-      # Mesmo Dockerfile e cache do estágio empacotar; agora com a versão e publicado
-      - name: Publicar a imagem X.Y.Z e latest
-        if: steps.versao.outputs.publicar == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGEM }}:${{ steps.versao.outputs.versao }}
-            ${{ env.IMAGEM }}:latest
-          build-args: |
-            VERSION=${{ steps.versao.outputs.versao }}
-            COMMIT_SHA=${{ github.sha }}
-          cache-from: type=gha
-
-      # Só depois da imagem publicada (seção 2): nunca existe tag sem imagem
-      - name: Criar a tag git vX.Y.Z
-        if: steps.versao.outputs.tag_nova == 'true'
-        env:
-          VERSAO: ${{ steps.versao.outputs.versao }}
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v${VERSAO}" -m "v${VERSAO}" "$GITHUB_SHA"
-          git push origin "v${VERSAO}"
+          echo "versao=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "commit=${commit}" >> "$GITHUB_OUTPUT"
+          echo "Implantando ${tag#v} (commit ${commit})" >> "$GITHUB_STEP_SUMMARY"
 
   implantar:
     name: implantar
-    needs: publicar
-    if: github.ref == 'refs/heads/main'
+    needs: versao
     runs-on: ubuntu-latest
     timeout-minutes: 7
     environment: producao # DATA-002 só é lido aqui e no verificar, só na main
     steps:
+      # manifests do commit que a CI publicou, não da ponta atual da main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.versao.outputs.commit }}
           persist-credentials: false
 
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
@@ -159,19 +96,19 @@ jobs:
             k8s/10-configmap.yaml
             k8s/20-deployment.yaml
             k8s/30-service.yaml
-          images: ${{ env.IMAGEM }}:${{ needs.publicar.outputs.versao }}
+          images: ${{ env.IMAGEM }}:${{ needs.versao.outputs.versao }}
           pull-images: false
           timeout: 5m
 
   verificar:
     name: verificar
-    needs: [publicar, implantar]
-    if: github.ref == 'refs/heads/main'
+    needs: [versao, implantar]
     runs-on: ubuntu-latest
     timeout-minutes: 3
     environment: producao
     env:
-      VERSAO: ${{ needs.publicar.outputs.versao }}
+      VERSAO: ${{ needs.versao.outputs.versao }}
+      COMMIT: ${{ needs.versao.outputs.commit }}
     steps:
       # REQ-001: a imagem X.Y.Z existe e permite pull anônimo (este job não faz login no registry)
       - name: REQ-001 imagem no Docker Hub com pull anônimo
@@ -184,8 +121,8 @@ jobs:
           url="https://github.com/${GITHUB_REPOSITORY}.git"
           commit=$(git ls-remote "$url" "refs/tags/v${VERSAO}^{}" | cut -f1)
           [ -n "$commit" ] || commit=$(git ls-remote "$url" "refs/tags/v${VERSAO}" | cut -f1)
-          echo "v${VERSAO} -> ${commit:-ausente} (esperado ${GITHUB_SHA})"
-          [ "$commit" = "$GITHUB_SHA" ]
+          echo "v${VERSAO} -> ${commit:-ausente} (esperado ${COMMIT})"
+          [ "$commit" = "$COMMIT" ]
 
       - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e # v5.2.0
         with:

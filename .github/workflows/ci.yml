@@ -1,6 +1,7 @@
-# Pipeline de Validação (docs/pipeline.md, seção 1): valida toda proposta de mudança para a main.
-# Nunca publica imagem, nunca cria tag, nunca implanta e nunca lê dado sensível.
-name: Validação
+# Pipeline de CI (docs/pipeline.md, seção 1).
+# Proposta de mudança: validar + empacotar; nunca publica, nunca cria tag, nunca lê dado sensível.
+# Branch principal: validar + empacotar + publicar (imagem X.Y.Z e latest, depois a tag vX.Y.Z).
+name: CI
 
 on:
   pull_request:
@@ -9,17 +10,176 @@ on:
     paths-ignore:
       - "docs/**"
       - "**/*.md"
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
 
 permissions:
   contents: read # SEC-001
 
-# a execução mais nova cancela a anterior (seção 7, concorrência)
+# a execução mais nova cancela a anterior, em todos os eventos (seção 7).
+# A ordem "imagem antes da tag" no publicar impede tag sem imagem.
 concurrency:
-  group: validacao-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
+env:
+  IMAGEM: fabricioveronez/evento-encontros-tech
+
 jobs:
-  # GATE-001 a GATE-004 e build descartado
-  validacao:
-    name: Validação
-    uses: ./.github/workflows/_validar-empacotar.yml
+  validar:
+    name: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15" # mesma versão do Dockerfile
+          enable-cache: true
+
+      - name: Instalar dependências (lock congelado)
+        run: uv sync --locked
+
+      # GATE-001: toda a suíte de testes passa
+      - name: Testes (pytest)
+        run: uv run pytest
+
+      # GATE-002: Ruff com versão fixa e regras explícitas no pyproject.toml
+      - name: Lint do código (Ruff)
+        run: uv run ruff check src --output-format github
+
+      # GATE-003: hadolint com a configuração da skill docker-practices
+      - name: Lint do Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: Dockerfile
+          config: .hadolint.yaml
+          failure-threshold: warning # o default da action (info) sobrescreveria o .hadolint.yaml
+
+      # GATE-004: esquema dos manifests em modo estrito contra o Kubernetes do cluster (1.37)
+      - name: Esquema dos manifests (kubeconform)
+        uses: docker://ghcr.io/yannh/kubeconform@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e # v0.8.0
+        with:
+          args: -strict -summary -kubernetes-version 1.37.2 k8s/
+
+  empacotar:
+    name: empacotar
+    needs: validar
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Constrói e descarta: nada é publicado aqui. O cache alimenta o estágio publicar.
+      - name: Construir a imagem (sem publicar)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: false
+          build-args: |
+            COMMIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publicar:
+    name: publicar
+    needs: empacotar
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: registry # DATA-001 só é lido aqui, só na main
+    permissions:
+      contents: write # SEC-002: criar a tag de versão
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # histórico e tags para a regra de versão
+
+      # Regra de versão (ADR 004):
+      # - commit com tag vX.Y.Z usa essa versão (e não republica se a imagem já existe);
+      # - senão, minor+1 e patch zerado sobre a última tag, pulando número já usado
+      #   no git ou no registry (execução cancelada pula um número, nunca republica).
+      - name: Calcular a versão
+        id: versao
+        run: |
+          set -euo pipefail
+          semver() { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true; }
+          existe_no_registry() { docker manifest inspect "${IMAGEM}:$1" >/dev/null 2>&1; }
+
+          tag_do_commit=$(git tag --points-at HEAD | semver)
+          if [ -n "$tag_do_commit" ]; then
+            versao=${tag_do_commit#v}
+            tag_nova=false
+            if existe_no_registry "$versao"; then publicar=false; else publicar=true; fi
+          else
+            ultima=$(git tag --list | semver)
+            if [ -z "$ultima" ]; then
+              versao=0.1.0
+            else
+              IFS=. read -r major minor _ <<< "${ultima#v}"
+              versao="${major}.$((minor + 1)).0"
+            fi
+            while git rev-parse -q --verify "refs/tags/v${versao}" >/dev/null || existe_no_registry "$versao"; do
+              echo "::warning::versão ${versao} já usada; pulando para a próxima"
+              IFS=. read -r major minor _ <<< "$versao"
+              versao="${major}.$((minor + 1)).0"
+            done
+            tag_nova=true
+            publicar=true
+          fi
+          {
+            echo "versao=${versao}"
+            echo "tag_nova=${tag_nova}"
+            echo "publicar=${publicar}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Versão: ${versao} (tag nova: ${tag_nova}, publicar imagem: ${publicar})" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.versao.outputs.publicar == 'true'
+
+      # SEC-003 / DATA-001: usuário e senha da conta Docker Hub (risco aceito na spec)
+      - name: Login no Docker Hub
+        if: steps.versao.outputs.publicar == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PASSWORD }}
+
+      # Mesmo Dockerfile e cache do estágio empacotar; agora com a versão e publicado
+      - name: Publicar a imagem X.Y.Z e latest
+        if: steps.versao.outputs.publicar == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGEM }}:${{ steps.versao.outputs.versao }}
+            ${{ env.IMAGEM }}:latest
+          build-args: |
+            VERSION=${{ steps.versao.outputs.versao }}
+            COMMIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+
+      # Só depois da imagem publicada (seção 2): nunca existe tag sem imagem
+      - name: Criar a tag git vX.Y.Z
+        if: steps.versao.outputs.tag_nova == 'true'
+        env:
+          VERSAO: ${{ steps.versao.outputs.versao }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v${VERSAO}" -m "v${VERSAO}" "$GITHUB_SHA"
+          git push origin "v${VERSAO}"
